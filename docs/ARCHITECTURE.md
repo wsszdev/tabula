@@ -88,14 +88,18 @@ The required query, "all political entities and boundaries in 1453", is `GET /ap
 
 1. **geo:** normalises both datasets. Basemaps parts sharing a name are merged, and the same name across consecutive snapshots becomes one entity (a gap of more than one snapshot starts a new one). Computes area, label point and bounding box.
 2. **enrich:**
-   - Fetches about 19,000 candidate items across 28 Wikidata classes, then assigns identities by name **and** date. Specific dated states beat long-lived catch-alls. `data/curation/identities.json` holds 130 period mappings by Wikipedia article title.
-   - Collects facts, keeping only offices classed as head of state or government, real people, and non-fictional flags.
+   - Identities are assigned in four passes, each filling only what the previous ones left uncovered:
+     1. **Curation:** `data/curation/identities.json` holds 225 period mappings by Wikipedia article title (Ethiopia 1974 to 1987 is the Derg; German Togoland is Togoland).
+     2. **Names and dates:** about 19,000 candidate items across 28 Wikidata classes, matched by name **and** date. Name variants cover CShapes' "Korea, Republic of" and Basemaps' "Algeria (France)" (French Algeria), plus templates such as "Colony of X". Specific dated states beat long-lived catch-alls.
+     3. **Replaces / replaced by:** a gap next to a known identity is filled by walking Wikidata's P1365/P155 (or P1366/P156) links, using only items whose stated dates overlap the gap and whose coordinates lie near the territory. When a state split or merged and several such items qualify, the one the map names is taken, or failing that the only one placed inside the territory; otherwise the gap stays open (Venetia after 1797 is not linked to the Ionian Islands).
+     4. **Wikipedia search:** for what is still unknown, the top English Wikipedia results are kept only if Wikidata classes the item as a polity, people, archaeological culture or (before 5000 BC) a hominin taxon; it is not a town; its name agrees with the map's; its coordinates, if any, lie near the territory; and, if dated, it existed for at least two years of the gap. Undated items are accepted only for peoples and cultures, never for states, and only when the map name doesn't denote a state. These links have confidence 0.66 (dated) or 0.55 (undated) and show a match score.
+   - Collects facts, keeping only offices classed as head of state or government, real people, and non-fictional flags. Rulers come from the polity's head-of-state office, offices whose jurisdiction is the polity (an office with several jurisdictions goes to the one it is also placed in, so the Cairo Abbasid caliphs are not Mamluk rulers), for dissolved states positions placed in the country (King of Imerina) unless the title is subordinate (viceroy, governor), and position-held statements qualified with the polity as jurisdiction or "of" (how Wikidata records most monarchs: Ming emperors hold "Emperor of China" of the Ming dynasty).
    - Downloads events, cities, Commons licences and Wikipedia introductions.
 3. **finalize:**
    - Clips a snapshot's interval at a documented dissolution (68 cases).
    - Classifies territories, colours them with graph colouring so neighbours differ, and gives colonies their ruler's colour.
    - Splits labels by regime, builds tiles and the search index.
-4. **validate:** interval, geometry and reference checks. Errors fail the build. The current result is 0 errors and 141 warnings, all Wikidata ruler terms that start before the person's birth; those terms are not shown.
+4. **validate:** interval, geometry and reference checks. Errors fail the build. The current result is 0 errors and 214 warnings, all Wikidata ruler terms that start before the person's birth; those terms are not shown.
 
 To update: replace files in `data/raw`, or delete from `data/cache`, then rerun. To add a dataset: add an ingest function that writes `entity`, `territory` and `tile_set` rows.
 
@@ -121,24 +125,26 @@ The map spans **123000 BC to 2019**, but density is very uneven:
 - **3000 BC to 1885:** 39 snapshots, 8 to 1,000 years apart. Changes appear at the next snapshot, not when they happened.
 - **1886 to 2019:** dated borders (CShapes).
 
-Number of territories in sample years with each kind of information. "States" excludes cultures and peoples.
+Number of territories in sample years with each kind of information, out of all territories on the map (cultures and peoples included). "Linked" gives the figure before the identity passes 3 and 4 and the curation of colonial periods were added, then after. Measured with `tsx packages/pipeline/src/coverage.ts`; add `--states` to count states only, or `--missing <year>` to list what each territory lacks.
 
-| Year | On map | States | Linked to Wikidata | Ruler | Flag | Capital | Language |
-|---|---|---|---|---|---|---|---|
-| 1000 BC | 69 | 26 | 3 | 0 | 0 | 3 | 2 |
-| 200 BC | 86 | 47 | 10 | 2 | 0 | 8 | 5 |
-| 100 | 83 | 45 | 12 | 1 | 1 | 9 | 7 |
-| 800 | 117 | 84 | 26 | 7 | 5 | 20 | 17 |
-| 1200 | 129 | 101 | 34 | 11 | 15 | 26 | 24 |
-| 1453 | 114 | 91 | 35 | 12 | 15 | 28 | 29 |
-| 1600 | 638 | 555 | 48 | 17 | 28 | 44 | 38 |
-| 1789 | 549 | 491 | 76 | 17 | 42 | 55 | 44 |
-| 1850 | 312 | 282 | 79 | 22 | 52 | 59 | 48 |
-| 1900 | 151 | 151 | 87 | 40 | 50 | 151 | 42 |
-| 1945 | 170 | 170 | 100 | 52 | 58 | 170 | 40 |
-| 2000 | 177 | 174 | 164 | 158 | 152 | 174 | 164 |
+| Year | On map | Linked (before → now) | Ruler | Flag | Capital | Language |
+|---|---|---|---|---|---|---|
+| 1000 BC | 69 | 12 → 29 | 1 | 0 | 5 | 4 |
+| 200 BC | 86 | 19 → 37 | 4 | 1 | 13 | 7 |
+| 100 | 83 | 20 → 38 | 2 | 1 | 11 | 9 |
+| 800 | 117 | 37 → 71 | 11 | 6 | 30 | 19 |
+| 1200 | 129 | 39 → 63 | 15 | 18 | 34 | 30 |
+| 1453 | 114 | 42 → 69 | 18 | 19 | 39 | 37 |
+| 1600 | 638 | 122 → 227 | 21 | 31 | 49 | 42 |
+| 1789 | 549 | 128 → 203 | 20 | 58 | 73 | 59 |
+| 1850 | 312 | 106 → 149 | 25 | 67 | 76 | 59 |
+| 1900 | 151 | 87 → 147 | 47 | 88 | 151 | 73 |
+| 1945 | 170 | 100 → 169 | 56 | 108 | 170 | 85 |
+| 2000 | 177 | 167 → 176 | 163 | 164 | 177 | 176 |
 
-Totals: 10,800 territories, 3,417 entities (1,139 linked), 26,001 facts including 9,859 ruler terms, 729 events, 1,432 dated places, 5,550 Commons files.
+Most of what remains unlinked before 1850 is peoples and cultures with no Wikidata item of their own, or generic groupings ("hunter-gatherers", "Hindu kingdoms") that are deliberately left unlinked. Rulers and flags stay rare before 1800: peoples have neither, and Wikidata often records a monarch's office without dates (Philip III of Spain), which the panel cannot place in time.
+
+Totals: 10,800 territories, 3,417 entities (1,827 linked), 32,015 facts including 11,724 ruler terms, 729 events, 1,479 dated places, 6,481 Commons files.
 
 ## 9. Features
 
@@ -181,7 +187,7 @@ Totals: 10,800 territories, 3,417 entities (1,139 linked), 26,001 facts includin
 | Suite | Result |
 |---|---|
 | TypeScript (`tsc --noEmit`) | No errors |
-| Vitest: time model, matching, panel rules, geometry, ingestion, API against a fixture database, checks against the real database | **71 of 71 passed** |
+| Vitest: time model, matching, panel rules, geometry, ingestion, API against a fixture database, checks against the real database | **90 of 90 passed** |
 | Playwright, software WebGL, 1440×900 and 1180×720 Chrome, Pixel 7 emulation | **36 passed, 17 skipped, 0 failed** after the caching work. Skips are tests that don't apply to that device |
 
 Playwright covers: borders changing with the year, BC to AD, playback, ribbon drag, click to panel, panel following the date, France 1789, vanished states, search flows, layers, events, source switching, responsive bounds, touch target size, bottom-sheet drag, pinch zoom, and drag and wheel on the globe.

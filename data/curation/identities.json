@@ -780,6 +780,576 @@
 481,
 843,
 "Francia"
+],
+[
+"cs:484",
+1886,
+1907.9,
+"French Congo"
+],
+[
+"cs:712",
+1921.2,
+1924,
+"Bogd Khanate of Mongolia"
+],
+[
+"cs:483",
+1900.7,
+1960.6,
+"French Chad"
+],
+[
+"cs:530",
+1886,
+1974.7,
+"Ethiopian Empire"
+],
+[
+"cs:530",
+1974.7,
+1987.7,
+"Derg"
+],
+[
+"cs:530",
+1987.7,
+1991.4,
+"People's Democratic Republic of Ethiopia"
+],
+[
+"cs:530",
+1991.4,
+1995.65,
+"Transitional Government of Ethiopia"
+],
+[
+"cs:552",
+1889,
+1923.8,
+"Company rule in Rhodesia"
+],
+[
+"cs:501",
+1888.8,
+1895.5,
+"Imperial British East Africa Company"
+],
+[
+"cs:510",
+1891,
+1919.5,
+"German East Africa"
+],
+[
+"cs:510",
+1919.5,
+1961.95,
+"Tanganyika Territory"
+],
+[
+"cs:551",
+1911.6,
+1924.3,
+"Company rule in Rhodesia"
+],
+[
+"cs:482",
+1906.1,
+1960.6,
+"Ubangi-Shari"
+],
+[
+"cs:5519",
+1900.1,
+1911.6,
+"Barotziland–North-Western Rhodesia"
+],
+[
+"cs:5518",
+1900.1,
+1911.6,
+"North-Eastern Rhodesia"
+],
+[
+"cs:5200",
+1936.3,
+1941.2,
+"Italian East Africa"
+],
+[
+"cs:5200",
+1950.3,
+1960.5,
+"Trust Territory of Somaliland"
+],
+[
+"cs:851",
+1950,
+1962.75,
+"Dutch New Guinea"
+],
+[
+"cs:851",
+1962.75,
+1963.35,
+"United Nations Temporary Executive Authority"
+],
+[
+"cs:816",
+1954.3,
+1976.5,
+"North Vietnam"
+],
+[
+"cs:911",
+1886,
+1906.7,
+"British New Guinea"
+],
+[
+"cs:911",
+1906.7,
+1949.5,
+"Territory of Papua"
+],
+[
+"cs:4782",
+1886,
+1899,
+"Niger Coast Protectorate"
+],
+[
+"cs:531",
+1886,
+1941.3,
+"Italian Eritrea"
+],
+[
+"cs:531",
+1941.3,
+1952.7,
+"British Military Administration (Eritrea)"
+],
+[
+"cs:531",
+1952.7,
+1962.9,
+"Federation of Ethiopia and Eritrea"
+],
+[
+"cs:553",
+1891.4,
+1907.5,
+"British Central Africa Protectorate"
+],
+[
+"cs:553",
+1907.5,
+1964.5,
+"Nyasaland"
+],
+[
+"cs:434",
+1895,
+1960.6,
+"French Dahomey"
+],
+[
+"cs:7506",
+1947.6,
+1949,
+"Jammu and Kashmir (princely state)"
+],
+[
+"cs:732",
+1945.6,
+1948.6,
+"United States Army Military Government in Korea"
+],
+[
+"cs:460",
+1886,
+1922.5,
+"Togoland"
+],
+[
+"cs:120",
+1886,
+2020,
+"French Guiana"
+],
+[
+"cs:823",
+1888.4,
+1963.7,
+"North Borneo"
+],
+[
+"cs:515",
+1920.5,
+1962.5,
+"Ruanda-Urundi"
+],
+[
+"cs:760",
+1886,
+2020,
+"Bhutan"
+],
+[
+"cs:8203",
+1888,
+1896.5,
+"Pahang Sultanate"
+],
+[
+"cs:7351",
+1905.7,
+1945.6,
+"Karafuto Prefecture"
+],
+[
+"cs:6021",
+1956.3,
+1958.3,
+"Cape Juby"
+],
+[
+"cs:411",
+1886,
+1968.8,
+"Spanish Guinea"
+],
+[
+"cs:690",
+1961.5,
+1990.6,
+"Kuwait"
+],
+[
+"cs:31",
+1886,
+1973.5,
+"British Bahamas"
+],
+[
+"cs:420",
+1889.6,
+1965.1,
+"Gambia Colony and Protectorate"
+],
+[
+"cs:6",
+1886,
+1898.6,
+"Captaincy General of Puerto Rico"
+],
+[
+"cs:352",
+1914.8,
+1960.6,
+"British Cyprus"
+],
+[
+"cs:6631",
+1948.4,
+1967.4,
+"Jordanian annexation of the West Bank"
+],
+[
+"cs:585",
+1886,
+2020,
+"Réunion"
+],
+[
+"cs:65",
+1886,
+2020,
+"Guadeloupe"
+],
+[
+"cs:66",
+1886,
+2020,
+"Martinique"
+],
+[
+"cs:291",
+1919.5,
+1938.7,
+"Free City of Danzig"
+],
+[
+"name:Xiongnu",
+-400,
+200,
+"Xiongnu"
+],
+[
+"name:Rupert's Land",
+1670,
+1870,
+"Rupert's Land"
+],
+[
+"name:Chinese Warlords",
+1916,
+1929,
+"Warlord Era"
+],
+[
+"name:Cuman-Kipchak confederation",
+1000,
+1250,
+"Cumania"
+],
+[
+"name:Cuman Khanates",
+1000,
+1250,
+"Cumania"
+],
+[
+"name:Kimek-Kipchak khaganate",
+900,
+1250,
+"Kimak–Kipchak confederation"
+],
+[
+"name:Zaire (Belgium)",
+1908,
+1960.5,
+"Belgian Congo"
+],
+[
+"name:Tibet",
+1642,
+1783,
+"Ganden Phodrang"
+],
+[
+"name:Emirate of the White Sheep Turks",
+1378,
+1503,
+"Aq Qoyunlu"
+],
+[
+"name:Karkhanids",
+840,
+1212,
+"Kara-Khanid Khanate"
+],
+[
+"name:Western Gokturk Khaganate",
+581,
+742,
+"Western Turkic Khaganate"
+],
+[
+"name:Anasazi",
+-1500,
+1600,
+"Ancestral Puebloans"
+],
+[
+"name:Far Eastern SSR",
+1920,
+1923,
+"Far Eastern Republic"
+],
+[
+"name:Mamluke Sultanate",
+1250,
+1517,
+"Mamluk Sultanate"
+],
+[
+"name:Toba Wei",
+386,
+535,
+"Northern Wei"
+],
+[
+"name:Sixteen Kingdoms",
+304,
+439,
+"Sixteen Kingdoms"
+],
+[
+"name:Afanasevo",
+-3300,
+-2500,
+"Afanasievo culture"
+],
+[
+"name:German E. Africa (Tanganyika)",
+1885,
+1919.5,
+"German East Africa"
+],
+[
+"name:Magadha",
+-700,
+600,
+"Magadha"
+],
+[
+"name:Sarmates",
+-500,
+400,
+"Sarmatians"
+],
+[
+"name:Kingdom of Sukhotai",
+1238,
+1438,
+"Sukhothai Kingdom"
+],
+[
+"name:Xixia",
+1038,
+1227,
+"Western Xia"
+],
+[
+"name:Kingdom of Antigonus",
+-306,
+-168,
+"Antigonid dynasty"
+],
+[
+"name:Hafsid Caliphate",
+1229,
+1574,
+"Hafsid dynasty"
+],
+[
+"name:Makkura",
+400,
+1500,
+"Makuria"
+],
+[
+"name:Quebec",
+1763,
+1791,
+"Province of Quebec (1763–1791)"
+],
+[
+"name:Quebec",
+1791,
+1841,
+"Lower Canada"
+],
+[
+"name:Egypt",
+1517,
+1798,
+"Ottoman Egypt"
+],
+[
+"name:Mahratta states",
+1674,
+1818,
+"Maratha Empire"
+],
+[
+"name:Satavahanihara",
+-200,
+300,
+"Satavahana dynasty"
+],
+[
+"name:Ifat",
+1285,
+1415,
+"Sultanate of Ifat"
+],
+[
+"name:Cimerians",
+-1500,
+-500,
+"Cimmerians"
+],
+[
+"name:Luisiana",
+1762,
+1803,
+"Louisiana (New Spain)"
+],
+[
+"name:Zambia",
+1924,
+1964,
+"Northern Rhodesia"
+],
+[
+"name:Touareg",
+-1000,
+2020,
+"Tuareg people"
+],
+[
+"name:Tuaregs",
+-1000,
+2020,
+"Tuareg people"
+],
+[
+"name:Cyraneica (UK Lybia)",
+1949,
+1952,
+"Emirate of Cyrenaica"
+],
+[
+"cs:432",
+1905,
+1957.7,
+"French Sudan"
+],
+[
+"hb:mali@1945",
+1945,
+1957.7,
+"French Sudan"
+],
+[
+"cs:850",
+1886,
+1945.6,
+"Dutch East Indies"
+],
+[
+"cs:811",
+1886,
+1953.86,
+"French protectorate of Cambodia"
+],
+[
+"cs:950",
+1886,
+1970.78,
+"Colony of Fiji"
+],
+[
+"hb:fiji@1878",
+1878,
+1970.78,
+"Colony of Fiji"
+],
+[
+"cs:860",
+1886,
+1975.9,
+"Portuguese Timor"
+],
+[
+"cs:338",
+1886,
+1964.7,
+"Crown Colony of Malta"
 ]
 ]
 }

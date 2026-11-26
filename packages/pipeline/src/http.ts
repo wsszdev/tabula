@@ -67,3 +67,15 @@ export function chunk<T>(a: T[], n: number): T[][] {
   for (let i = 0; i < a.length; i += n) out.push(a.slice(i, i + n));
   return out;
 }
+
+/**
+ * Splits QIDs into batches that stay the same when a few QIDs are added or removed, so the
+ * per-request cache keeps working across runs. Bucket count is a power of two from the size.
+ */
+export function stableChunks(qids: string[], perBatch: number): string[][] {
+  const uniq = [...new Set(qids)].sort();
+  const buckets = 2 ** Math.max(0, Math.ceil(Math.log2(uniq.length / perBatch)));
+  const out: string[][] = Array.from({ length: buckets }, () => []);
+  for (const q of uniq) out[Number(q.replace(/\D/g, '')) % buckets]!.push(q);
+  return out.filter((b) => b.length);
+}

@@ -76,6 +76,30 @@ describe.skipIf(!has)('built atlas', () => {
     expect((await panel('Ming', 1500)).identity.label).toBe('Ming dynasty');
     expect((await panel('Brazil', 1900)).sovereign).toBeNull();
   });
+  it('links colonial and transitional periods, not only today\'s states', async () => {
+    expect((await panel('Mali', 1945)).identity?.label).toMatch(/French Sudan/);
+    expect((await panel('Ethiopia', 1950)).identity?.label).toBe('Ethiopian Empire');
+    expect((await panel('Ethiopia', 1980)).identity?.label).toBe('Derg');
+    expect((await panel('Tanzania', 1930)).identity?.label).toBe('Tanganyika Territory');
+    expect((await panel('Korea, Republic of', 1960)).identity?.label).toBe('South Korea');
+    expect((await panel('Vietnam, Democratic Republic of', 1960)).identity?.label).toBe('North Vietnam');
+  });
+  it('finds rulers recorded as a generic office with the realm as qualifier', async () => {
+    expect((await panel('Ming', 1600)).rulers.map((r: any) => r.label).join()).toMatch(/Wanli/);
+    expect((await panel('Mughal', 1600)).rulers.map((r: any) => r.label)).toContain('Akbar');
+    // The Cairo shadow caliphs list the Mamluk Sultanate as a jurisdiction; the ruler was the sultan.
+    expect((await panel('Mamluk', 1453)).rulers.map((r: any) => r.label).join()).not.toMatch(/Al-Qa'im/);
+  });
+  it('leaves a split state\'s territory unlinked rather than picking one successor', async () => {
+    const r = db.prepare(`SELECT w.label FROM entity_identity i JOIN entity e ON e.id=i.entity_id JOIN wd_item w ON w.qid=i.qid WHERE e.name='Venetia'`).all() as any[];
+    expect(r.map((x) => x.label)).not.toContain('Septinsular Republic');
+  });
+  it('links peoples and cultures the maps name, and never to a town or an unrelated people', async () => {
+    expect((await panel('Scythians', -100)).identity?.label).toBe('Scythians');
+    expect((await panel('Moche', 500)).identity?.label).toBe('Moche culture');
+    const bad = db.prepare(`SELECT e.name, w.label FROM entity_identity i JOIN entity e ON e.id=i.entity_id JOIN wd_item w ON w.qid=i.qid WHERE e.name IN ('Ukraine','Algeria','Delaware')`).all() as any[];
+    for (const r of bad) expect(r.label).not.toMatch(/^(Ukrainians|Algerians|Wilmington)$/);
+  });
   it('search stays relevant and honest', async () => {
     const top = async (q: string) => (await get('/api/search?q=' + encodeURIComponent(q))).hits.map((h: any) => h.title);
     expect((await top('Napoleon'))[0]).toBe('Napoleon');

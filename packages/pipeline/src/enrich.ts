@@ -4,8 +4,8 @@ import { resolve } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { sparqlTimeToT, wikidataTimeToT } from '@tabula/shared';
 import { CACHE, ROOT, tx } from './db.ts';
-import { cachedJson, chunk, qidOf, sparql } from './http.ts';
-import { CandidateIndex, assignIdentities, type Candidate } from './match.ts';
+import { cachedJson, chunk, qidOf, sparql, stableChunks } from './http.ts';
+import { CandidateIndex, aliveWithin, assignIdentities, chainFill, gapsOf, nameVariants, namesAgree, nearBox, type Candidate, type Dated, type Span } from './match.ts';
 
 const today = () => new Date().toISOString().slice(0, 10);
 
@@ -56,6 +56,10 @@ async function resolveCuration(log: (m: string) => void) {
 }
 
 type Claim = any;
+const coordOf = (e: any): [number, number] | null => {
+  const v = e?.claims?.P625?.find((c: any) => c.rank !== 'deprecated')?.mainsnak?.datavalue?.value;
+  return v ? [v.longitude, v.latitude] : null;
+};
 const best = (claims: Claim[] = []) => {
   const live = claims.filter((c) => c.rank !== 'deprecated');
   const pref = live.filter((c) => c.rank === 'preferred');
@@ -111,30 +115,79 @@ export async function enrich(db: DatabaseSync, log: (m: string) => void) {
   const { rows: curated, map: curatedMap } = await resolveCuration(log);
 
   db.exec(`DELETE FROM entity_identity; DELETE FROM wd_item; DELETE FROM fact; DELETE FROM media; DELETE FROM event; DELETE FROM place WHERE origin != 'basemaps';`);
-  const insId = db.prepare(`INSERT OR REPLACE INTO entity_identity VALUES(?,?,?,?,?,?)`);
-  const entities = db.prepare(`SELECT id,name,first_t,last_t,dataset FROM entity`).all() as any[];
-  let matched = 0;
-  tx(db, () => {
-    for (const e of entities) {
-      const manual = curated.filter((r) => (r[0] === e.id || r[0] === `name:${e.name}`) && curatedMap.has(r[3]) && r[1] < e.last_t && r[2] > e.first_t);
-      const spans: { from: number; to: number; qid: string; method: string; confidence: number }[] = manual.map((r) => ({
-        qid: curatedMap.get(r[3])!, from: Math.max(r[1], e.first_t), to: Math.min(r[2], e.last_t), method: 'curated', confidence: 0.98,
-      }));
-      // Automatic matching fills whatever curation leaves uncovered.
-      const covered = [...spans].sort((a, b) => a.from - b.from);
-      const gaps: [number, number][] = [];
-      let cur = e.first_t as number;
-      for (const s of covered) {
-        if (s.from > cur + 0.01) gaps.push([cur, s.from]);
-        cur = Math.max(cur, s.to);
-      }
-      if (cur < e.last_t - 0.01) gaps.push([cur, e.last_t]);
-      for (const [a, b] of gaps) spans.push(...assignIdentities(e.name, a, b, index));
-      for (const s of spans) insId.run(e.id, s.qid, s.from, s.to, s.method, s.confidence);
-      if (spans.length) matched++;
+  const entities = db.prepare(`SELECT e.id, e.name, e.first_t, e.last_t, e.dataset, e.kind, min(t.min_lon) x0, min(t.min_lat) y0, max(t.max_lon) x1, max(t.max_lat) y1
+    FROM entity e JOIN territory t ON t.entity_id = e.id GROUP BY e.id`).all() as any[];
+  const plan = new Map<string, Span[]>();
+  for (const e of entities) {
+    const manual = curated.filter((r) => (r[0] === e.id || r[0] === `name:${e.name}`) && curatedMap.has(r[3]) && r[1] < e.last_t && r[2] > e.first_t);
+    const spans: Span[] = manual.map((r) => ({
+      qid: curatedMap.get(r[3])!, from: Math.max(r[1], e.first_t), to: Math.min(r[2], e.last_t), method: 'curated', confidence: 0.98,
+    }));
+    // Automatic matching fills whatever curation leaves uncovered.
+    for (const [a, b] of gapsOf(spans, e.first_t, e.last_t)) spans.push(...assignIdentities(e.name, a, b, index));
+    plan.set(e.id, spans);
+  }
+  const counted = (label: string) => log(`identities after ${label}: ${[...plan.values()].filter((s) => s.length).length}/${entities.length} entities, ${entities.filter((e) => !gapsOf(plan.get(e.id)!, e.first_t, e.last_t).length).length} fully covered`);
+  counted('names');
+
+  // Gaps next to a known identity: follow Wikidata's documented "replaces" / "replaced by" links.
+  const candDates = new Map(cands.map((c) => [c.qid, c] as const));
+  const linkItems = new Map<string, any>();
+  const datesOf = (q: string): Dated | null => {
+    const e = linkItems.get(q);
+    if (e) {
+      if (best(e.claims?.P31).some((c: Claim) => ['Q5', 'Q4167410', 'Q13406463', 'Q1190554'].includes(claimQid(c) ?? ''))) return null;
+      const d = { inception: claimTime(best(e.claims?.P571)[0]), dissolved: claimTime(best(e.claims?.P576)[0]) };
+      if (d.inception != null || d.dissolved != null) return d;
     }
+    return candDates.get(q) ?? null;
+  };
+  const linksOf = (q: string, props: string[]) => props.flatMap((p) => best(linkItems.get(q)?.claims?.[p]).map(claimQid)).filter(Boolean) as string[];
+  const ensure = async (qs: Iterable<string>) => {
+    const missing = [...new Set(qs)].filter((q) => !linkItems.has(q));
+    for (const [q, e] of await fetchEntities(missing, log)) linkItems.set(q, e);
+  };
+  for (let round = 0; round < 6; round++) {
+    // Only items bordering a gap, and what they link to, are needed.
+    const neighbours = new Set<string>();
+    for (const e of entities) {
+      const spans = plan.get(e.id)!;
+      for (const [a, b] of gapsOf(spans, e.first_t, e.last_t)) for (const x of spans) if (Math.abs(x.from - b) < 0.02 || Math.abs(x.to - a) < 0.02) neighbours.add(x.qid);
+    }
+    await ensure(neighbours);
+    await ensure([...neighbours].flatMap((q) => linksOf(q, ['P1365', 'P155', 'P1366', 'P156'])));
+    let filled = 0;
+    for (const e of entities) {
+      const spans = plan.get(e.id)!;
+      if (!spans.length) continue;
+      for (const gap of gapsOf(spans, e.first_t, e.last_t)) {
+        const after = spans.filter((s) => s.from >= gap[1] - 0.01).sort((a, b) => a.from - b.from)[0];
+        const before = spans.filter((s) => s.to <= gap[0] + 0.01).sort((a, b) => b.to - a.to)[0];
+        // A linked state must lie where the map draws this one: the Golden Horde was not followed here by Moldavia.
+        const box: [number, number, number, number] = [e.x0, e.y0, e.x1, e.y1];
+        const near = (q: string) => nearBox(coordOf(linkItems.get(q)), box, 3);
+        const inside = (q: string) => { const c = coordOf(linkItems.get(q)); return !!c && nearBox(c, box, 0.5); };
+        const named = (q: string) => { const it = linkItems.get(q); return namesAgree(e.name, [enLabel(it) ?? '', ...(it?.aliases?.en ?? []).map((a: any) => a.value)]); };
+        let add = after ? chainFill(gap, after.qid, 'back', (q) => linksOf(q, ['P1365', 'P155']), datesOf, 5, near, named, inside) : [];
+        const rest = gapsOf(add, gap[0], gap[1]).find(([a]) => a === gap[0]);
+        if (before && rest) add = [...add, ...chainFill(rest, before.qid, 'forward', (q) => linksOf(q, ['P1366', 'P156']), datesOf, 5, near, named, inside)];
+        if (add.length) { spans.push(...add); filled++; }
+      }
+    }
+    log(`  chain round ${round}: ${filled} gaps filled`);
+    if (!filled) break;
+  }
+  counted('replaces/replaced-by links');
+
+  // What is still unknown: search Wikipedia, and keep a hit only if Wikidata says it is a polity,
+  // people, culture or hominin, it agrees with the map name, sits where the map draws it, and is dated to fit.
+  await searchFill(entities, plan, log);
+  counted('Wikipedia search');
+
+  const insId = db.prepare(`INSERT OR REPLACE INTO entity_identity VALUES(?,?,?,?,?,?)`);
+  tx(db, () => {
+    for (const [id, spans] of plan) for (const s of spans) insId.run(id, s.qid, s.from, s.to, s.method, s.confidence);
   });
-  log(`identities: ${matched}/${entities.length} entities matched`);
 
   const qids = (db.prepare(`SELECT DISTINCT qid FROM entity_identity`).all() as any[]).map((r) => r.qid);
   const items = await fetchEntities(qids, log);
@@ -149,19 +202,33 @@ export async function enrich(db: DatabaseSync, log: (m: string) => void) {
   // A class-path filter times out on WDQS, so offices are fetched by jurisdiction and filtered by title.
   const RULING_OFFICE = /\b(king|queen|monarch|emperor|empress|sultan|caliph|president|prince|princess|duke|duchess|tsar|czar|shah|khagan|khan|pharaoh|doge|pope|head of state|emir|governor[- ]general|viceroy|chancellor|prime minister|regent|shogun|dictator|consul|tetrarch|autocrat|imperator|negus|maharaja)\b/i;
   const NOT_RULING = /\bact\b|\blaw\b|regulation|order|\brules\b|list of|flag|vice|deputy|assistant|mayor|ambassador|senate|court|parliament|bank|universit|committee|assembly|council|secretary|commission|minister of|ministry|congress|national .* (party|front)|party|academy|board|society|chamber|of the (house|general|republic of [a-z]+ (province|state))|lord chancellor|provincial|regional|state of |county|district|city|wife|consort/i;
-  for (const part of chunk(qids, 150)) {
-    const rows = await sparql<any>(`SELECT ?j ?o ?l WHERE { VALUES ?j { ${part.map((q) => 'wd:' + q).join(' ')} } ?o wdt:P1001 ?j; rdfs:label ?l. FILTER(LANG(?l)="en") }`).catch((e) => { log(`offices batch failed: ${e}`); return []; });
+  const SUBORDINATE = /\b(duke|duchess|prince-elector|elector|governor|viceroy|captain[- ]general|landgrave|margrave|count|mayor|intendant|president of the (real )?audiencia|bishop)\b/i;
+  const addOffices = (rows: any[], byCountry: boolean) => {
     for (const r of rows) {
       if (!RULING_OFFICE.test(r.l) || NOT_RULING.test(r.l)) continue;
       const q = qidOf(r.j);
+      // Offices only placed in the country (P17) are often provincial: "Viceroy of New Granada" in the Spanish Empire.
+      if (byCountry && SUBORDINATE.test(r.l) && !namesAgree(enLabel(items.get(q)) ?? '', [r.l])) continue;
       (offices.get(q) ?? offices.set(q, new Set()).get(q)!).add(qidOf(r.o));
     }
+  };
+  // An office with several jurisdictions belongs to the one it is also placed in (P17): the Cairo "Abbasid caliph"
+  // lists the Mamluk Sultanate as a jurisdiction, but the Mamluk ruler was the sultan.
+  for (const part of stableChunks(qids, 150)) {
+    addOffices(await sparql<any>(`SELECT ?j ?o ?l WHERE { VALUES ?j { ${part.map((q) => 'wd:' + q).join(' ')} } ?o wdt:P1001 ?j. FILTER NOT EXISTS { ?o wdt:P17 ?c. ?o wdt:P1001 ?c. FILTER(?c != ?j) } ?o rdfs:label ?l. FILTER(LANG(?l)="en") }`).catch((e) => { log(`offices batch failed: ${e}`); return []; }), false);
+  }
+  // Historical states seldom link their offices by jurisdiction, only by country (P17). A present-day state places
+  // regional offices in itself too ("President of Catalonia" in Spain), so only dissolved states use this path, and
+  // only for items that are positions: P17 alone matches every building and river of the country.
+  const dissolved = qids.filter((q) => best(items.get(q)?.claims?.P576).length);
+  for (const part of stableChunks(dissolved, 40)) {
+    addOffices(await sparql<any>(`SELECT ?j ?o ?l WHERE { VALUES ?j { ${part.map((q) => 'wd:' + q).join(' ')} } { ?o wdt:P17 ?j; wdt:P31 wd:Q4164871 } UNION { ?o wdt:P17 ?j; wdt:P279 ?c. VALUES ?c { wd:Q116 wd:Q48352 wd:Q2285706 wd:Q12097 wd:Q166382 wd:Q39018 wd:Q4164871 wd:Q294414 } } ?o rdfs:label ?l. FILTER(LANG(?l)="en") }`).catch((e) => { log(`country offices batch failed: ${e}`); return []; }), true);
   }
   // Keep an office only if it is stated as head of state (P1906) or Wikidata classes it as head of state or government.
   // The title regex alone lets through "President of the Cinémathèque".
   const candidateOffices = [...new Set([...offices.values()].flatMap((s) => [...s]))];
   const ruling = new Set<string>();
-  for (const part of chunk(candidateOffices, 60)) {
+  for (const part of stableChunks(candidateOffices, 60)) {
     const rows = await sparql<any>(`SELECT DISTINCT ?o WHERE { VALUES ?o { ${part.map((q) => 'wd:' + q).join(' ')} } VALUES ?top { wd:Q48352 wd:Q2285706 wd:Q116 } ?o wdt:P279*|wdt:P31/wdt:P279* ?top. }`).catch((e) => { log(`office class batch failed: ${e}`); return []; });
     for (const r of rows) ruling.add(qidOf(r.o));
   }
@@ -173,7 +240,7 @@ export async function enrich(db: DatabaseSync, log: (m: string) => void) {
   log(`offices: ${allOffices.length}`);
   const officeItems = await fetchEntities(allOffices, log, 'labels');
   const holders = new Map<string, { p: string; from: number | null; to: number | null }[]>();
-  for (const part of chunk(allOffices, 40)) {
+  for (const part of stableChunks(allOffices, 40)) {
     const rows = await sparql<any>(`SELECT ?o ?p ?a ?b WHERE { VALUES ?o { ${part.map((q) => 'wd:' + q).join(' ')} } ?p p:P39 ?s. ?s ps:P39 ?o; pq:P580 ?a. OPTIONAL { ?s pq:P582 ?b } }`).catch((e) => { log(`holders batch failed: ${e}`); return []; });
     for (const r of rows) {
       const o = qidOf(r.o);
@@ -181,6 +248,24 @@ export async function enrich(db: DatabaseSync, log: (m: string) => void) {
     }
   }
   log(`office holders: ${[...holders.values()].reduce((n, l) => n + l.length, 0)}`);
+
+  // Many rulers are recorded with a generic office and the realm as a qualifier:
+  // Philip III holds "monarch" with jurisdiction Iberian Union; Ming emperors hold "Emperor of China" of the Ming dynasty.
+  const qualified: { j: string; p: string; o: string; from: number | null; to: number | null }[] = [];
+  for (const part of stableChunks(qids, 60)) {
+    const rows = await sparql<any>(`SELECT ?j ?p ?o ?a ?b WHERE { VALUES ?j { ${part.map((q) => 'wd:' + q).join(' ')} } ?p p:P39 ?s. ?s ps:P39 ?o; pq:P1001|pq:P642 ?j.
+      OPTIONAL { ?s pq:P580 ?a } OPTIONAL { ?s pq:P582 ?b } FILTER(BOUND(?a) || BOUND(?b)) }`).catch((e) => { log(`qualified holders batch failed: ${e}`); return []; });
+    for (const r of rows) qualified.push({ j: qidOf(r.j), p: qidOf(r.p), o: qidOf(r.o), from: r.a ? sparqlTimeToT(r.a) : null, to: r.b ? sparqlTimeToT(r.b) : null });
+  }
+  const qualifiedOffices = [...new Set(qualified.map((x) => x.o))].filter((o) => !ruling.has(o));
+  for (const part of stableChunks(qualifiedOffices, 60)) {
+    const rows = await sparql<any>(`SELECT DISTINCT ?o WHERE { VALUES ?o { ${part.map((q) => 'wd:' + q).join(' ')} } VALUES ?top { wd:Q48352 wd:Q2285706 wd:Q116 } ?o wdt:P279*|wdt:P31/wdt:P279* ?top. }`).catch((e) => { log(`office class batch failed: ${e}`); return []; });
+    for (const r of rows) ruling.add(qidOf(r.o));
+  }
+  const qualifiedRuling = qualified.filter((x) => ruling.has(x.o));
+  const qualifiedOfficeItems = await fetchEntities([...new Set(qualifiedRuling.map((x) => x.o))].filter((o) => !officeItems.has(o)), log, 'labels');
+  for (const [k, v] of qualifiedOfficeItems) officeItems.set(k, v);
+  log(`qualified office holders: ${qualifiedRuling.length} of ${qualified.length}`);
 
   const facts: any[] = [];
   const push = (qid: string, kind: string, property: string, value_qid: string | null, value_label: string | null, from: number | null, to: number | null, title: string | null = null) =>
@@ -210,6 +295,14 @@ export async function enrich(db: DatabaseSync, log: (m: string) => void) {
       const statedOffice = best(e.claims?.P1906).some((c: Claim) => claimQid(c) === o);
       if (lbl && !statedOffice && /\b(duke|duchess|prince-elector|elector|governor|landgrave|margrave|count)\b/i.test(lbl)) continue;
       for (const h of holders.get(o) ?? []) push(q, 'ruler', 'P39', h.p, null, h.from, h.to, lbl);
+    }
+    for (const h of qualified) {
+      if (h.j !== q || !ruling.has(h.o)) continue;
+      const lbl = enLabel(officeItems.get(h.o));
+      if (lbl && /consort|wife|spouse|mother|haseki|valide|heir|vice|deputy/i.test(lbl)) continue;
+      // An office of a member state ("Prince-elector" of the Holy Roman Empire) does not rule the whole.
+      if (lbl && /\b(duke|duchess|prince-elector|elector|governor|landgrave|margrave|count|mayor)\b/i.test(lbl)) continue;
+      push(q, 'ruler', 'P39', h.p, null, h.from, h.to, lbl);
     }
   }
 
@@ -401,4 +494,102 @@ async function datePlaces(db: DatabaseSync, log: (m: string) => void) {
     }
   });
   log(`basemaps places dated through Wikidata: ${n}/${rows.length}`);
+}
+
+/** Wikidata classes a map polygon's name can denote: polities, peoples, cultures, and hominins on the oldest maps. */
+const SEARCH_ROOTS: Record<string, string> = {
+  Q1048835: 'polity', Q7275: 'polity', Q3024240: 'polity', Q41710: 'people', Q2472587: 'people', Q133311: 'people', Q465299: 'culture', Q16521: 'taxon',
+  // Towns and cities are matched only to be refused: "Malacca" the state is not Malacca the city.
+  Q486972: 'settlement',
+};
+const NOT_A_PLACE = new Set(['Q5', 'Q4167410', 'Q13406463', 'Q1190554', 'Q215380', 'Q482994', 'Q7889', 'Q11424', 'Q5398426', 'Q17537576', 'Q571', 'Q7725634']);
+
+async function searchFill(entities: any[], plan: Map<string, Span[]>, log: (m: string) => void) {
+  const todo = entities.filter((e) => gapsOf(plan.get(e.id)!, e.first_t, e.last_t).length);
+  // One search per distinct query; a colonial annotation adds "French Algeria" to "Algeria".
+  const queries = new Map<string, string[]>();
+  for (const e of todo) {
+    const plain = String(e.name).replace(/\(.*?\)/g, ' ').replace(/\s+/g, ' ').trim();
+    const qs = [plain];
+    const adj = nameVariants(e.name).find((v) => /^(french|british|spanish|portuguese|dutch|belgian|german|italian|danish|japanese|russian|american|ottoman|swedish|norwegian|chinese|egyptian) /.test(v));
+    if (adj) qs.unshift(adj);
+    queries.set(e.id, qs);
+  }
+  const hitsByQuery = new Map<string, { qid: string; title: string; rank: number }[]>();
+  const distinct = [...new Set([...queries.values()].flat())];
+  let n = 0;
+  for (const q of distinct) {
+    const j = await cachedJson(`https://en.wikipedia.org/w/api.php?action=query&format=json&generator=search&gsrsearch=${encodeURIComponent(q)}&gsrlimit=8&gsrnamespace=0&prop=pageprops&ppprop=wikibase_item&redirects=1`).catch((err) => { log(`search "${q}" failed: ${err}`); return null; });
+    const pages = Object.values<any>(j?.query?.pages ?? {}).filter((p) => p.pageprops?.wikibase_item).sort((a, b) => a.index - b.index);
+    hitsByQuery.set(q, pages.map((p) => ({ qid: p.pageprops.wikibase_item, title: p.title, rank: p.index })));
+    if (++n % 200 === 0) log(`  searches ${n}/${distinct.length}`);
+  }
+
+  // Classes, dates, place and names of every hit, from the query service in batches.
+  const hitQids = [...new Set([...hitsByQuery.values()].flat().map((h) => h.qid))];
+  const info = new Map<string, { classes: string[]; inception: number | null; dissolved: number | null; coord: [number, number] | null; names: string[]; sitelinks: number }>();
+  for (const part of stableChunks(hitQids, 80)) {
+    const rows = await sparql<any>(`SELECT ?i ?n (GROUP_CONCAT(DISTINCT ?c;separator=" ") AS ?cls) (MIN(?s) AS ?inc) (MAX(?e) AS ?dis) (SAMPLE(?co) AS ?coord)
+      (GROUP_CONCAT(DISTINCT ?nm;separator="|") AS ?names) WHERE {
+      VALUES ?i { ${part.map((q) => 'wd:' + q).join(' ')} } ?i wikibase:sitelinks ?n.
+      OPTIONAL { ?i wdt:P31 ?c } OPTIONAL { ?i wdt:P571 ?s } OPTIONAL { ?i wdt:P576 ?e } OPTIONAL { ?i wdt:P625 ?co }
+      OPTIONAL { { ?i rdfs:label ?nm } UNION { ?i skos:altLabel ?nm } FILTER(LANG(?nm)="en") }
+    } GROUP BY ?i ?n`).catch((err) => { log(`search info batch failed: ${err}`); return []; });
+    for (const r of rows) {
+      const m = r.coord ? /Point\(([-\d.e]+) ([-\d.e]+)\)/.exec(r.coord) : null;
+      info.set(qidOf(r.i), {
+        classes: r.cls ? r.cls.split(' ').map(qidOf) : [], inception: r.inc ? sparqlTimeToT(r.inc) : null, dissolved: r.dis ? sparqlTimeToT(r.dis) : null,
+        coord: m ? [Number(m[1]), Number(m[2])] : null, names: r.names ? r.names.split('|') : [], sitelinks: Number(r.n),
+      });
+    }
+  }
+  const classes = [...new Set([...info.values()].flatMap((i) => i.classes))];
+  const classRoot = new Map<string, string>();
+  for (const part of stableChunks(classes, 60)) {
+    const rows = await sparql<any>(`SELECT DISTINCT ?c ?root WHERE { VALUES ?c { ${part.map((q) => 'wd:' + q).join(' ')} } VALUES ?root { ${Object.keys(SEARCH_ROOTS).map((q) => 'wd:' + q).join(' ')} } ?c wdt:P279* ?root. }`).catch((err) => { log(`class batch failed: ${err}`); return []; });
+    for (const r of rows) {
+      const kind = SEARCH_ROOTS[qidOf(r.root)]!;
+      // A class that is both a polity and a people is read as a polity.
+      if (classRoot.get(qidOf(r.c)) !== 'polity') classRoot.set(qidOf(r.c), kind);
+    }
+  }
+
+  let linked = 0;
+  for (const e of todo) {
+    const spans = plan.get(e.id)!;
+    // A people stands in for a map name only when nothing else is known and the name does not denote a state:
+    // "Algeria" is not "Algerians", and the Tibetan Empire after its fall is not "Tibetans".
+    const peopleOk = !spans.length && (e.kind === 'culture' || !/\b(states?|kingdoms?|empire|khanates?|sultanates?|republic|confedera|emirates?|caliphate|duchy|principality|dynasty)\b/i.test(e.name));
+    const box: [number, number, number, number] = [e.x0, e.y0, e.x1, e.y1];
+    const hits = queries.get(e.id)!.flatMap((q) => hitsByQuery.get(q) ?? []);
+    let added = false;
+    for (const h of hits) {
+      const it = info.get(h.qid);
+      if (!it || it.sitelinks < 2 || it.classes.some((c) => NOT_A_PLACE.has(c))) continue;
+      const kinds = it.classes.map((c) => classRoot.get(c)).filter(Boolean) as string[];
+      if (!kinds.length || kinds.includes('settlement')) continue;
+      // Hominin taxa only for the prehistoric maps.
+      if (kinds.every((k) => k === 'taxon') && e.last_t > -5000) continue;
+      if (!namesAgree(e.name, [h.title, ...it.names])) continue;
+      if (!nearBox(it.coord, box)) continue;
+      const dated = it.inception != null || it.dissolved != null;
+      const isPolity = kinds.includes('polity');
+      for (const [a, b] of gapsOf(spans, e.first_t, e.last_t)) {
+        if (dated) {
+          const alive = aliveWithin(it, a, b);
+          // A sliver left at a documented end is the state being gone, not a gap to fill.
+          if (!alive || alive[1] - alive[0] < 2) continue;
+          spans.push({ qid: h.qid, from: alive[0], to: alive[1], method: 'search+date', confidence: 0.66 });
+          added = true;
+        } else if (!isPolity && peopleOk && namesAgree(e.name, [h.title])) {
+          // Peoples, cultures and hominins rarely carry dates. An undated polity is never trusted.
+          spans.push({ qid: h.qid, from: a, to: b, method: 'search, undated', confidence: 0.55 });
+          added = true;
+        }
+      }
+      if (!gapsOf(spans, e.first_t, e.last_t).length) break;
+    }
+    if (added) linked++;
+  }
+  log(`search: ${distinct.length} queries, ${hitQids.length} distinct hits, ${linked} entities gained an identity`);
 }
